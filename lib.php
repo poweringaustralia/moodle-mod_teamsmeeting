@@ -81,7 +81,9 @@ function teamsmeeting_normalise(stdClass $data): void {
         $data->recapenabled = 0;
     }
     $data->recapquestions = max(1, min(10, (int)($data->recapquestions ?? 5)));
-    $data->recapnotify = in_array($data->recapnotify ?? 'all', ['all', 'absent', 'none']) ? $data->recapnotify : 'all';
+    // The recap section is only on the form when recaps are enabled site-wide, so the field may be missing.
+    $notify = $data->recapnotify ?? 'all';
+    $data->recapnotify = in_array($notify, ['all', 'absent', 'none'], true) ? $notify : 'all';
     // The course's transcription and AI policy always wins over the activity settings.
     \mod_teamsmeeting\local\course_policy::enforce($data);
 }
