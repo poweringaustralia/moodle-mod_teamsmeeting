@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<libraries>
+  <library>
+    <location>vendor</location>
+    <name>Anthropic PHP SDK and dependencies (Guzzle, PSR HTTP, OpenTelemetry API)</name>
+    <description>Official Anthropic SDK used to generate session recaps with Claude. Installed with Composer.</description>
+    <version>1.18.0</version>
+    <license>MIT</license>
+    <repository>https://github.com/anthropics/anthropic-sdk-php</repository>
+  </library>
+</libraries>

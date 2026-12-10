@@ -1,0 +1,12 @@
+# Third-party libraries: installed with `composer install --no-dev`, and bundled in the release zip.
+/vendor/
+# Build output.
+*.zip
+/build/
+# Local and editor files. Never commit credentials: API keys and secrets belong in Moodle's plugin settings.
+.env
+.env.*
+*.local.php
+.DS_Store
+.idea/
+.vscode/

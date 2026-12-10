@@ -1,0 +1,16 @@
+{
+    "name": "local/moodle-mod_teamsmeeting",
+    "description": "Third-party libraries for mod_teamsmeeting",
+    "license": "GPL-3.0-or-later",
+    "require": {
+        "php": ">=8.1",
+        "anthropic-ai/sdk": "^1.0",
+        "guzzlehttp/guzzle": "^7"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "platform-check": false,
+        "prepend-autoloader": false
+    },
+    "version": "0.2.0"
+}
