@@ -44,6 +44,11 @@ $viewurl = new moodle_url('/mod/teamsmeeting/view.php', ['id' => $cm->id]);
 if (groups_get_activity_groupmode($cm) != SEPARATEGROUPS) {
     $groupid = 0;
 }
+// The group must be one of this activity's groups (this course, and its grouping when one is set). Membership alone is
+// not enough: a learner's group in another course would otherwise get a room here, named after that group.
+if ($groupid && !array_key_exists($groupid, groups_get_all_groups($course->id, 0, $cm->groupingid, 'g.id'))) {
+    throw new moodle_exception('nogroupaccess', 'mod_teamsmeeting', $viewurl);
+}
 if (!access::can_access_group($cm, $context, $groupid) || (groups_get_activity_groupmode($cm) == SEPARATEGROUPS && !$groupid)) {
     throw new moodle_exception('nogroupaccess', 'mod_teamsmeeting', $viewurl);
 }

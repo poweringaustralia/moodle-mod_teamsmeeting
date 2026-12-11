@@ -116,16 +116,18 @@ class attendance_matcher {
     /**
      * Time window for a session, from the attendance report.
      *
+     * @param int $teamsmeetingid Activity the rows belong to (restored rows all share roomid 0)
      * @param int $roomid
      * @param string $reportid
      * @return int[] [from, to]
      */
-    public static function window(int $roomid, string $reportid): array {
+    public static function window(int $teamsmeetingid, int $roomid, string $reportid): array {
         global $DB;
         $r = $DB->get_record_sql("SELECT MIN(sessionstart) AS s, MAX(sessionend) AS e, MIN(NULLIF(firstjoin, 0)) AS fj,
                                          MAX(lastleave) AS ll
                                     FROM {teamsmeeting_attendance}
-                                   WHERE roomid = ? AND reportid = ?", [$roomid, $reportid]);
+                                   WHERE teamsmeetingid = ? AND roomid = ? AND reportid = ?",
+            [$teamsmeetingid, $roomid, $reportid]);
         $start = (int)($r->s ?: $r->fj);
         $end = (int)($r->e ?: $r->ll ?: $start + self::DEFAULT_LENGTH);
         return [$start - self::EARLY, $end];
@@ -134,32 +136,36 @@ class attendance_matcher {
     /**
      * Users who clicked the Moodle join link for this room during the window, with their first click.
      *
+     * @param int $teamsmeetingid Activity the rows belong to (restored rows all share roomid 0)
      * @param int $roomid
      * @param int $from
      * @param int $to
      * @return int[] userid => first click time
      */
-    public static function clickers(int $roomid, int $from, int $to): array {
+    public static function clickers(int $teamsmeetingid, int $roomid, int $from, int $to): array {
         global $DB;
         return $DB->get_records_sql_menu("SELECT userid, MIN(timecreated)
                                             FROM {teamsmeeting_logs}
-                                           WHERE roomid = ? AND ismoderator = 0 AND timecreated BETWEEN ? AND ?
-                                        GROUP BY userid", [$roomid, $from, $to]);
+                                           WHERE teamsmeetingid = ? AND roomid = ? AND ismoderator = 0
+                                                 AND timecreated BETWEEN ? AND ?
+                                        GROUP BY userid", [$teamsmeetingid, $roomid, $from, $to]);
     }
 
     /**
      * Unmatched anonymous records of one report, grouped by normalised name (rejoins appear as separate records).
      *
+     * @param int $teamsmeetingid Activity the rows belong to (restored rows all share roomid 0)
      * @param int $roomid
      * @param string $reportid
      * @return array normalised name => ['name' => as typed, 'ids' => record ids, 'duration' => seconds]
      */
-    public static function unmatched(int $roomid, string $reportid): array {
+    public static function unmatched(int $teamsmeetingid, int $roomid, string $reportid): array {
         global $DB;
         $rows = $DB->get_records_select('teamsmeeting_attendance',
-            "roomid = ? AND reportid = ? AND userid IS NULL AND matchmethod IS NULL AND displayname IS NOT NULL
+            "teamsmeetingid = ? AND roomid = ? AND reportid = ? AND userid IS NULL AND matchmethod IS NULL
+             AND displayname IS NOT NULL
              AND displayname <> '' AND (role IS NULL OR role <> 'Organizer')",
-            [$roomid, $reportid], 'id', 'id, displayname, duration');
+            [$teamsmeetingid, $roomid, $reportid], 'id', 'id, displayname, duration');
         $groups = [];
         foreach ($rows as $row) {
             $key = self::normalise($row->displayname);
@@ -176,14 +182,15 @@ class attendance_matcher {
     /**
      * Users already present in a report.
      *
+     * @param int $teamsmeetingid Activity the rows belong to (restored rows all share roomid 0)
      * @param int $roomid
      * @param string $reportid
      * @return int[]
      */
-    public static function present(int $roomid, string $reportid): array {
+    public static function present(int $teamsmeetingid, int $roomid, string $reportid): array {
         global $DB;
         return array_map('intval', $DB->get_fieldset_select('teamsmeeting_attendance', 'DISTINCT userid',
-            'roomid = ? AND reportid = ? AND userid IS NOT NULL', [$roomid, $reportid]));
+            'teamsmeetingid = ? AND roomid = ? AND reportid = ? AND userid IS NOT NULL', [$teamsmeetingid, $roomid, $reportid]));
     }
 
     /**
@@ -221,21 +228,23 @@ class attendance_matcher {
     /**
      * Match one report's anonymous records to the learners who clicked join.
      *
+     * @param int $teamsmeetingid Activity the rows belong to (restored rows all share roomid 0)
      * @param int $roomid
      * @param string $reportid
      * @return int[] Matched user ids
      */
-    public static function match_report(int $roomid, string $reportid): array {
+    public static function match_report(int $teamsmeetingid, int $roomid, string $reportid): array {
         global $DB;
         if (!get_config('mod_teamsmeeting', 'namematching')) {
             return [];
         }
-        $groups = self::unmatched($roomid, $reportid);
+        $groups = self::unmatched($teamsmeetingid, $roomid, $reportid);
         if (!$groups) {
             return [];
         }
-        [$from, $to] = self::window($roomid, $reportid);
-        $clickers = array_diff_key(self::clickers($roomid, $from, $to), array_flip(self::present($roomid, $reportid)));
+        [$from, $to] = self::window($teamsmeetingid, $roomid, $reportid);
+        $clickers = array_diff_key(self::clickers($teamsmeetingid, $roomid, $from, $to),
+            array_flip(self::present($teamsmeetingid, $roomid, $reportid)));
         if (!$clickers) {
             return [];
         }
@@ -279,7 +288,9 @@ class attendance_matcher {
     }
 
     /**
-     * Ids of the records that belong with one record: same session, same typed name, same match state.
+     * Ids of the records that belong with one record: same activity and session, same typed name, same match state.
+     * Scoped to the activity: restored rows all have roomid 0 and keep the original reportid, so copies of one
+     * activity restored into several courses would otherwise be treated as one session.
      *
      * @param \stdClass $record
      * @return int[]
@@ -288,8 +299,8 @@ class attendance_matcher {
         global $DB;
         $key = self::normalise((string)$record->displayname);
         $ids = [];
-        $rows = $DB->get_records('teamsmeeting_attendance', ['roomid' => $record->roomid, 'reportid' => $record->reportid],
-            '', 'id, displayname, userid, matchmethod');
+        $rows = $DB->get_records('teamsmeeting_attendance', ['teamsmeetingid' => $record->teamsmeetingid,
+            'roomid' => $record->roomid, 'reportid' => $record->reportid], '', 'id, displayname, userid, matchmethod');
         foreach ($rows as $row) {
             if (self::normalise((string)$row->displayname) === $key && $row->userid == $record->userid
                     && $row->matchmethod == $record->matchmethod) {

@@ -194,7 +194,7 @@ class artifact_sync {
             if ($rows) {
                 $DB->insert_records('teamsmeeting_attendance', $rows);
                 // Anonymous attendees: match typed names to learners who clicked the Moodle join link.
-                $userids = array_merge($userids, attendance_matcher::match_report((int)$room->id, $reportid));
+                $userids = array_merge($userids, attendance_matcher::match_report((int)$tm->id, (int)$room->id, $reportid));
             } else {
                 // Remember empty reports so we don't fetch them again.
                 $DB->insert_record('teamsmeeting_attendance', (object)['teamsmeetingid' => $tm->id, 'roomid' => $room->id,
