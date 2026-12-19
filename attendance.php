@@ -145,14 +145,14 @@ if ($view === 'review' && $canmanage) {
         if (!$s->unmatched) {
             continue;
         }
-        $groups = matcher::unmatched((int)$tm->id, (int)$s->roomid, $s->reportid);
+        $groups = matcher::unmatched((int)$s->roomid, $s->reportid);
         if (!$groups) {
             continue;
         }
         $any = true;
-        [$from, $to] = matcher::window((int)$tm->id, (int)$s->roomid, $s->reportid);
-        $clicks = matcher::clickers((int)$tm->id, (int)$s->roomid, $from, $to);
-        $present = array_flip(matcher::present((int)$tm->id, (int)$s->roomid, $s->reportid));
+        [$from, $to] = matcher::window((int)$s->roomid, $s->reportid);
+        $clicks = matcher::clickers((int)$s->roomid, $from, $to);
+        $present = array_flip(matcher::present((int)$s->roomid, $s->reportid));
         $candidates = array_diff_key($learners((int)$s->groupid), $present);
 
         $table = new html_table();
@@ -283,12 +283,12 @@ if ($view === 'records' || !$sessions) {
 
 // Learner summary for one session: Moodle join click + minutes in Teams.
 $session = $sessions[$sid] ?? reset($sessions);
-[$from, $to] = matcher::window((int)$tm->id, (int)$session->roomid, $session->reportid);
-$clicks = matcher::clickers((int)$tm->id, (int)$session->roomid, $from, $to);
+[$from, $to] = matcher::window((int)$session->roomid, $session->reportid);
+$clicks = matcher::clickers((int)$session->roomid, $from, $to);
 $minutes = $DB->get_records_sql("SELECT userid, SUM(duration) AS seconds, MAX(matchmethod) AS matchmethod
                                    FROM {teamsmeeting_attendance}
-                                  WHERE teamsmeetingid = ? AND roomid = ? AND reportid = ? AND userid IS NOT NULL
-                               GROUP BY userid", [$tm->id, $session->roomid, $session->reportid]);
+                                  WHERE roomid = ? AND reportid = ? AND userid IS NOT NULL
+                               GROUP BY userid", [$session->roomid, $session->reportid]);
 
 $table = new flexible_table('mod_teamsmeeting_attendance_summary');
 $table->define_baseurl(new moodle_url($baseurl, ['view' => 'summary', 'session' => $session->sid]));

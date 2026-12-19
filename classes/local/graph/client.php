@@ -263,7 +263,10 @@ class client {
             $found = $this->request('GET', '/users?$select=id&$filter=' . $filter);
             $id = $found['value'][0]['id'] ?? null;
         }
-        $cache->set($upn, ['id' => $id]);
+        // Only cache hits, so an account created (or fixed) in Entra is picked up straight away.
+        if ($id) {
+            $cache->set($upn, ['id' => $id]);
+        }
         return $id;
     }
 }

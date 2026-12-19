@@ -38,6 +38,9 @@ class avatar {
     /** Give up after this long. */
     const TIMEOUT = 2 * HOURSECS;
 
+    /** New jobs to submit per task run (Azure S0 allows 2 batch avatar creates a minute). */
+    const SUBMITS_PER_RUN = 2;
+
     /**
      * Whether Azure Speech is configured.
      *
@@ -68,33 +71,67 @@ class avatar {
     }
 
     /**
-     * Submit one batch job per clip.
+     * Queue one batch job per clip and submit the first ones.
+     *
+     * Azure's S0 tier accepts only 2 new batch avatar jobs a minute (HTTP 429 beyond that), so clips
+     * wait as "Queued" and poll() submits the rest on later runs (the task re-runs every minute).
      *
      * @param \stdClass $recap
      * @return array Video state stored in the recap's "videos" field.
      */
     public function submit(\stdClass $recap): array {
-        $c = get_config('mod_teamsmeeting');
         $state = ['submitted' => time(), 'clips' => []];
         foreach (self::clip_texts($recap) as $i => $text) {
+            $state['clips'][$i] = ['job' => '', 'status' => 'Queued', 'text' => $text, 'duration' => 0];
+        }
+        return $this->submit_queued($recap, $state);
+    }
+
+    /**
+     * Submit up to SUBMITS_PER_RUN queued clips; stop early if Azure says to slow down.
+     *
+     * @param \stdClass $recap
+     * @param array $state
+     * @return array Updated state.
+     */
+    protected function submit_queued(\stdClass $recap, array $state): array {
+        $c = get_config('mod_teamsmeeting');
+        $sent = 0;
+        foreach ($state['clips'] as $i => &$clip) {
+            if (($clip['status'] ?? '') !== 'Queued') {
+                continue;
+            }
+            if ($sent >= self::SUBMITS_PER_RUN) {
+                break;
+            }
             $jobid = 'moodle-tm-' . $recap->id . '-' . $i . '-' . random_string(8);
+            $avatarconfig = [
+                'talkingAvatarCharacter' => $c->avatarcharacter ?: 'lisa',
+                'videoFormat' => 'mp4',
+                'videoCodec' => 'h264', // Plays in every browser (the service default, HEVC, does not).
+                'subtitleType' => 'none', // Moodle serves its own WebVTT captions.
+                'backgroundColor' => $c->avatarbackground ?: '#FFFFFFFF',
+            ];
+            // Some avatars (rowan, celine, nia, malik) have no styles: leave the setting blank for those.
+            $style = trim((string)($c->avatarstyle ?? 'casual-sitting'));
+            if ($style !== '') {
+                $avatarconfig['talkingAvatarStyle'] = $style;
+            }
             $body = [
                 'inputKind' => 'PlainText',
-                'inputs' => [['content' => $text]],
+                'inputs' => [['content' => $clip['text']]],
                 'synthesisConfig' => ['voice' => $c->avatarvoice ?: 'en-US-AvaMultilingualNeural'],
-                'avatarConfig' => [
-                    'talkingAvatarCharacter' => $c->avatarcharacter ?: 'lisa',
-                    'talkingAvatarStyle' => $c->avatarstyle ?: 'casual-sitting',
-                    'videoFormat' => 'mp4',
-                    'videoCodec' => 'h264', // Plays in every browser (the service default, HEVC, does not).
-                    'subtitleType' => 'none', // Moodle serves its own WebVTT captions.
-                    'backgroundColor' => $c->avatarbackground ?: '#FFFFFFFF',
-                ],
+                'avatarConfig' => $avatarconfig,
                 'properties' => ['timeToLiveInHours' => 48],
             ];
-            $this->request('PUT', $jobid, $body);
-            $state['clips'][$i] = ['job' => $jobid, 'status' => 'NotStarted', 'text' => $text, 'duration' => 0];
+            if ($this->request('PUT', $jobid, $body, true) === null) {
+                break; // Rate limited: try again on the next run.
+            }
+            $clip['job'] = $jobid;
+            $clip['status'] = 'NotStarted';
+            $sent++;
         }
+        unset($clip);
         return $state;
     }
 
@@ -107,12 +144,21 @@ class avatar {
      * @return array [updated state, bool all done]
      */
     public function poll(\stdClass $recap, \context_module $context, array $state): array {
+        $state = $this->submit_queued($recap, $state);
         $done = true;
         foreach ($state['clips'] as $i => &$clip) {
             if ($clip['status'] === 'Stored') {
                 continue;
             }
-            $job = $this->request('GET', $clip['job']);
+            if ($clip['status'] === 'Queued') {
+                $done = false;
+                continue;
+            }
+            $job = $this->request('GET', $clip['job'], null, true);
+            if ($job === null) {
+                $done = false; // Rate limited: check again on the next run.
+                continue;
+            }
             $clip['status'] = $job['status'] ?? 'Unknown';
             if ($clip['status'] === 'Failed') {
                 throw new \moodle_exception('avatarfailed', 'mod_teamsmeeting', '', null,
@@ -210,9 +256,10 @@ class avatar {
      * @param string $method PUT, GET or DELETE
      * @param string $jobid
      * @param array|null $body
-     * @return array
+     * @param bool $soft429 Return null on HTTP 429 (rate limited) instead of throwing.
+     * @return array|null
      */
-    protected function request(string $method, string $jobid, ?array $body = null): array {
+    protected function request(string $method, string $jobid, ?array $body = null, bool $soft429 = false): ?array {
         $c = get_config('mod_teamsmeeting');
         $url = rtrim($c->speechendpoint, '/') . '/avatar/batchsyntheses/' . rawurlencode($jobid)
             . '?api-version=' . self::API_VERSION;
@@ -229,6 +276,9 @@ class avatar {
                 $raw = $curl->get($url);
         }
         $status = (int)($curl->get_info()['http_code'] ?? 0);
+        if ($status === 429 && $soft429) {
+            return null;
+        }
         if ($status < 200 || $status >= 300) {
             throw new \moodle_exception('avatarrequestfailed', 'mod_teamsmeeting', '', null, "$method $jobid → HTTP $status: $raw");
         }

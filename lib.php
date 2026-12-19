@@ -81,7 +81,9 @@ function teamsmeeting_normalise(stdClass $data): void {
         $data->recapenabled = 0;
     }
     $data->recapquestions = max(1, min(10, (int)($data->recapquestions ?? 5)));
-    $data->recapnotify = in_array($data->recapnotify ?? 'all', ['all', 'absent', 'none']) ? $data->recapnotify : 'all';
+    // The recap section is only on the form when recaps are enabled site-wide, so the field may be missing.
+    $notify = $data->recapnotify ?? 'all';
+    $data->recapnotify = in_array($notify, ['all', 'absent', 'none'], true) ? $notify : 'all';
     // The course's transcription and AI policy always wins over the activity settings.
     \mod_teamsmeeting\local\course_policy::enforce($data);
 }
@@ -103,7 +105,11 @@ function teamsmeeting_add_instance($data, $mform = null) {
     teamsmeeting_grade_item_update($data);
 
     // Create the whole-course meeting now so the link is ready (group rooms are created on first join).
-    $cm = get_coursemodule_from_id('teamsmeeting', $data->coursemodule, 0, false, MUST_EXIST);
+    // Core links the course module to this instance only after add_instance() returns, so
+    // get_coursemodule_from_id() can't find it yet: read the raw course_modules row instead.
+    $cm = $DB->get_record('course_modules', ['id' => $data->coursemodule], '*', MUST_EXIST);
+    $cm->instance = $data->id;
+    $cm->modname = 'teamsmeeting';
     if ((int)$data->instancetype !== options::TYPE_RECORDINGS_ONLY && client::is_configured()
             && groups_get_activity_groupmode($cm) != SEPARATEGROUPS) {
         try {

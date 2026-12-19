@@ -127,7 +127,7 @@ if ($ADMIN->fulltree) {
     $settings->add(new admin_setting_configtext("$p/avatarcharacter",
         get_string('avatarcharacter', $p), get_string('avatarcharacter_desc', $p), 'lisa', PARAM_ALPHANUMEXT));
     $settings->add(new admin_setting_configtext("$p/avatarstyle",
-        get_string('avatarstyle', $p), '', 'casual-sitting', PARAM_ALPHANUMEXT));
+        get_string('avatarstyle', $p), get_string('avatarstyle_desc', $p), 'casual-sitting', PARAM_ALPHANUMEXT));
     $settings->add(new admin_setting_configtext("$p/avatarvoice",
         get_string('avatarvoice', $p), get_string('avatarvoice_desc', $p), 'en-US-AvaMultilingualNeural', PARAM_ALPHANUMEXT));
     $settings->add(new admin_setting_configtext("$p/avatarbackground",
