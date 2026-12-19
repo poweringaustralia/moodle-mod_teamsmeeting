@@ -18,6 +18,7 @@ namespace mod_teamsmeeting\local\recap;
 
 use Anthropic\Lib\Middleware\RefusalFallbackMiddleware;
 use Anthropic\Lib\Streaming\MessageAccumulator;
+use mod_teamsmeeting\local\azure_auth;
 use mod_teamsmeeting\local\graph\client as graph_client;
 
 /**
@@ -46,7 +47,7 @@ class generator {
             return false;
         }
         if (($c->aiprovider ?? 'anthropic') === 'foundry') {
-            return !empty($c->foundrybaseurl) && !empty($c->foundryapikey);
+            return !empty($c->foundrybaseurl) && (azure_auth::use_entra() || !empty($c->foundryapikey));
         }
         return !empty($c->anthropicapikey);
     }
@@ -131,8 +132,10 @@ class generator {
             if (!empty($c->foundryfallbackmodel)) {
                 $middleware[] = new RefusalFallbackMiddleware([['model' => trim($c->foundryfallbackmodel)]]);
             }
+            $entra = azure_auth::use_entra();
             $client = \Anthropic\Foundry\Client::withCredentials(
-                apiKey: $c->foundryapikey,
+                apiKey: $entra ? null : $c->foundryapikey,
+                authToken: $entra ? azure_auth::token(azure_auth::FOUNDRY) : null,
                 baseUrl: rtrim($c->foundrybaseurl, '/'),
                 requestOptions: ['middleware' => $middleware] + $proxy,
             );

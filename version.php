@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'mod_teamsmeeting';
-$plugin->version   = 2026121007;
+$plugin->version   = 2026121900;
 $plugin->requires  = 2023100900; // Moodle 4.3+.
 $plugin->supported = [403, 503];
 $plugin->maturity  = MATURITY_BETA;
-$plugin->release   = '0.3.5';
+$plugin->release   = '0.3.6';

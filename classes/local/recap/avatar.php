@@ -16,6 +16,8 @@
 
 namespace mod_teamsmeeting\local\recap;
 
+use mod_teamsmeeting\local\azure_auth;
+
 defined('MOODLE_INTERNAL') || die();
 
 require_once($GLOBALS['CFG']->libdir . '/filelib.php');
@@ -48,7 +50,7 @@ class avatar {
      */
     public static function is_configured(): bool {
         $c = get_config('mod_teamsmeeting');
-        return !empty($c->speechendpoint) && !empty($c->speechkey);
+        return !empty($c->speechendpoint) && (azure_auth::use_entra() || !empty($c->speechkey));
     }
 
     /**
@@ -197,7 +199,13 @@ class avatar {
     protected function store(\context_module $context, int $recapid, int $index, string $url, array $clip): void {
         $tmp = make_request_directory() . "/clip{$index}.mp4";
         $curl = new \curl(['ignoresecurity' => true]);
-        $curl->setHeader(['Ocp-Apim-Subscription-Key: ' . get_config('mod_teamsmeeting', 'speechkey')]);
+        if (!azure_auth::use_entra()) {
+            $curl->setHeader(['Ocp-Apim-Subscription-Key: ' . get_config('mod_teamsmeeting', 'speechkey')]);
+        } else if (self::same_host($url, (string)get_config('mod_teamsmeeting', 'speechendpoint'))) {
+            // Send the Entra token only to the Speech endpoint itself. Results are normally pre-signed
+            // (SAS) storage URLs: they need no header, and Azure Storage would try to use one.
+            $curl->setHeader([self::auth_header()]);
+        }
         $fh = fopen($tmp, 'w');
         $curl->download_one($url, null, ['file' => $fh, 'timeout' => 600, 'followlocation' => true]);
         fclose($fh);
@@ -251,6 +259,36 @@ class avatar {
     }
 
     /**
+     * The header that authenticates to the Speech resource: its key, or a Microsoft Entra token.
+     *
+     * @return string
+     */
+    protected static function auth_header(): string {
+        $c = get_config('mod_teamsmeeting');
+        if (!azure_auth::use_entra()) {
+            return 'Ocp-Apim-Subscription-Key: ' . $c->speechkey;
+        }
+        // Entra tokens are only accepted on the resource's custom domain, not the regional endpoint.
+        $host = strtolower((string)parse_url((string)$c->speechendpoint, PHP_URL_HOST));
+        if (!str_ends_with($host, '.cognitiveservices.azure.com')) {
+            throw new \moodle_exception('entraneedscustomdomain', 'mod_teamsmeeting', '', s($c->speechendpoint));
+        }
+        return 'Authorization: Bearer ' . azure_auth::token(azure_auth::SPEECH);
+    }
+
+    /**
+     * Whether two URLs have the same host.
+     *
+     * @param string $a
+     * @param string $b
+     * @return bool
+     */
+    protected static function same_host(string $a, string $b): bool {
+        $host = strtolower((string)parse_url($a, PHP_URL_HOST));
+        return $host !== '' && $host === strtolower((string)parse_url($b, PHP_URL_HOST));
+    }
+
+    /**
      * Call the batch synthesis API.
      *
      * @param string $method PUT, GET or DELETE
@@ -264,7 +302,7 @@ class avatar {
         $url = rtrim($c->speechendpoint, '/') . '/avatar/batchsyntheses/' . rawurlencode($jobid)
             . '?api-version=' . self::API_VERSION;
         $curl = new \curl(['ignoresecurity' => true]);
-        $curl->setHeader(['Ocp-Apim-Subscription-Key: ' . $c->speechkey, 'Content-Type: application/json']);
+        $curl->setHeader([self::auth_header(), 'Content-Type: application/json']);
         switch ($method) {
             case 'PUT':
                 $raw = $curl->post($url, json_encode($body), ['CURLOPT_CUSTOMREQUEST' => 'PUT']);

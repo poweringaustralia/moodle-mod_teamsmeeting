@@ -104,6 +104,13 @@ if ($ADMIN->fulltree) {
             'anthropic' => get_string('aiprovider_anthropic', $p),
             'foundry' => get_string('aiprovider_foundry', $p),
         ]));
+    $settings->add(new admin_setting_configselect("$p/azureauth",
+        get_string('azureauth', $p), get_string('azureauth_desc', $p), 'key', [
+            'key' => get_string('azureauth_key', $p),
+            'entra' => get_string('azureauth_entra', $p),
+        ]));
+    $settings->add(new admin_setting_configtext("$p/entratokendir",
+        get_string('entratokendir', $p), get_string('entratokendir_desc', $p), '/run/pa-ai-token', PARAM_RAW_TRIMMED));
     $settings->add(new admin_setting_configpasswordunmask("$p/anthropicapikey",
         get_string('anthropicapikey', $p), get_string('anthropicapikey_desc', $p), ''));
     $settings->add(new admin_setting_configtext("$p/foundrybaseurl",
