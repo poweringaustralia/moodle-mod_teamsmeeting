@@ -89,6 +89,10 @@ class renderer extends \plugin_renderer_base {
         }
         $out .= html_writer::table($table);
 
+        if ($ismoderator && $tm->lobbybypass === 'organizer') {
+            $out .= $this->output->notification(get_string('externalmoderatorsnote', $p), 'warning', false);
+        }
+
         if (groups_get_activity_groupmode($cm) == SEPARATEGROUPS && !$groupid) {
             $out .= $this->output->notification(get_string('selectgroup', $p), 'info');
         } else if ($canjoin) {

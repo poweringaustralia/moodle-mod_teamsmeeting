@@ -124,6 +124,30 @@ class meeting_service {
     }
 
     /**
+     * Bring one room's roster up to date (no Graph call when it hasn't changed).
+     *
+     * Called on join, so someone given a teacher role after the meeting was created is a
+     * co-organiser straight away instead of waiting for the scheduled sync.
+     *
+     * @param \stdClass $tm
+     * @param \cm_info|\stdClass $cm
+     * @param \stdClass $room
+     */
+    public function sync_roster(\stdClass $tm, $cm, \stdClass $room): void {
+        global $DB;
+        $participants = $this->participants($tm, $cm, (int)$room->groupid);
+        $hash = $this->roster_hash($participants);
+        if ($hash === $room->rosterhash) {
+            return;
+        }
+        $payload = $this->payload($tm, $participants, (int)$room->groupid);
+        $this->graph->request('PATCH', "/users/{$room->organizerid}/onlineMeetings/" . rawurlencode($room->meetingid),
+            ['participants' => $payload['participants']]);
+        $room->rosterhash = $hash;
+        $DB->update_record('teamsmeeting_rooms', $room);
+    }
+
+    /**
      * Push the activity's current settings and roster to every room.
      *
      * @param \stdClass $tm

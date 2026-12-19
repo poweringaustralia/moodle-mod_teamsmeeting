@@ -69,7 +69,10 @@ if ($action && confirm_sesskey()) {
 }
 
 // Viewing events and completion.
-\mod_teamsmeeting\event\course_module_viewed::create_from_instance($tm, $cm, $course, $context)->trigger();
+$event = \mod_teamsmeeting\event\course_module_viewed::create(['objectid' => $tm->id, 'context' => $context]);
+$event->add_record_snapshot('course', $course);
+$event->add_record_snapshot('teamsmeeting', $tm);
+$event->trigger();
 (new completion_info($course))->set_module_viewed($cm);
 
 $groupid = access::room_group($cm);

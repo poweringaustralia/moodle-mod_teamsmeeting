@@ -75,6 +75,10 @@ class mod_teamsmeeting_mod_form extends moodleform_mod {
         $mform->addElement('select', 'lobbybypass', get_string('lobbybypass', $p), options::lobby_bypass());
         $mform->addHelpButton('lobbybypass', 'lobbybypass', $p);
         $mform->setDefault('lobbybypass', $cfg->default_lobbybypass ?? 'organization');
+        // Only organisers/co-organisers skip the lobby, and Teams only makes tenant accounts co-organisers.
+        $mform->addElement('static', 'externalmoderatorsnote', '',
+            \html_writer::div(get_string('externalmoderatorsnote', $p), 'alert alert-warning mb-0'));
+        $mform->hideIf('externalmoderatorsnote', 'lobbybypass', 'neq', 'organizer');
         $mform->addElement('select', 'moderatorrole', get_string('moderatorrole', $p), options::moderator_roles());
         $mform->addHelpButton('moderatorrole', 'moderatorrole', $p);
         $mform->setDefault('moderatorrole', $cfg->default_moderatorrole ?? 'coorganizer');

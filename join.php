@@ -58,6 +58,14 @@ try {
         \core\output\notification::NOTIFY_ERROR);
 }
 
+// Make sure Teams knows this person's current role (e.g. a teacher enrolled after the meeting was created).
+try {
+    (new meeting_service())->sync_roster($tm, $cm, $room);
+} catch (moodle_exception $e) {
+    // Not fatal: they can still join, and the scheduled task retries the roster.
+    debugging('mod_teamsmeeting roster sync on join failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+}
+
 $ismoderator = has_capability('mod/teamsmeeting:moderate', $context);
 $DB->insert_record('teamsmeeting_logs', (object)[
     'teamsmeetingid' => $tm->id,

@@ -16,6 +16,8 @@
 
 namespace mod_teamsmeeting\local\recap;
 
+use mod_teamsmeeting\local\azure_auth;
+
 defined('MOODLE_INTERNAL') || die();
 
 require_once($GLOBALS['CFG']->libdir . '/filelib.php');
@@ -38,6 +40,9 @@ class avatar {
     /** Give up after this long. */
     const TIMEOUT = 2 * HOURSECS;
 
+    /** New jobs to submit per task run (Azure S0 allows 2 batch avatar creates a minute). */
+    const SUBMITS_PER_RUN = 2;
+
     /**
      * Whether Azure Speech is configured.
      *
@@ -45,7 +50,7 @@ class avatar {
      */
     public static function is_configured(): bool {
         $c = get_config('mod_teamsmeeting');
-        return !empty($c->speechendpoint) && !empty($c->speechkey);
+        return !empty($c->speechendpoint) && (azure_auth::use_entra() || !empty($c->speechkey));
     }
 
     /**
@@ -68,33 +73,67 @@ class avatar {
     }
 
     /**
-     * Submit one batch job per clip.
+     * Queue one batch job per clip and submit the first ones.
+     *
+     * Azure's S0 tier accepts only 2 new batch avatar jobs a minute (HTTP 429 beyond that), so clips
+     * wait as "Queued" and poll() submits the rest on later runs (the task re-runs every minute).
      *
      * @param \stdClass $recap
      * @return array Video state stored in the recap's "videos" field.
      */
     public function submit(\stdClass $recap): array {
-        $c = get_config('mod_teamsmeeting');
         $state = ['submitted' => time(), 'clips' => []];
         foreach (self::clip_texts($recap) as $i => $text) {
+            $state['clips'][$i] = ['job' => '', 'status' => 'Queued', 'text' => $text, 'duration' => 0];
+        }
+        return $this->submit_queued($recap, $state);
+    }
+
+    /**
+     * Submit up to SUBMITS_PER_RUN queued clips; stop early if Azure says to slow down.
+     *
+     * @param \stdClass $recap
+     * @param array $state
+     * @return array Updated state.
+     */
+    protected function submit_queued(\stdClass $recap, array $state): array {
+        $c = get_config('mod_teamsmeeting');
+        $sent = 0;
+        foreach ($state['clips'] as $i => &$clip) {
+            if (($clip['status'] ?? '') !== 'Queued') {
+                continue;
+            }
+            if ($sent >= self::SUBMITS_PER_RUN) {
+                break;
+            }
             $jobid = 'moodle-tm-' . $recap->id . '-' . $i . '-' . random_string(8);
+            $avatarconfig = [
+                'talkingAvatarCharacter' => $c->avatarcharacter ?: 'lisa',
+                'videoFormat' => 'mp4',
+                'videoCodec' => 'h264', // Plays in every browser (the service default, HEVC, does not).
+                'subtitleType' => 'none', // Moodle serves its own WebVTT captions.
+                'backgroundColor' => $c->avatarbackground ?: '#FFFFFFFF',
+            ];
+            // Some avatars (rowan, celine, nia, malik) have no styles: leave the setting blank for those.
+            $style = trim((string)($c->avatarstyle ?? 'casual-sitting'));
+            if ($style !== '') {
+                $avatarconfig['talkingAvatarStyle'] = $style;
+            }
             $body = [
                 'inputKind' => 'PlainText',
-                'inputs' => [['content' => $text]],
+                'inputs' => [['content' => $clip['text']]],
                 'synthesisConfig' => ['voice' => $c->avatarvoice ?: 'en-US-AvaMultilingualNeural'],
-                'avatarConfig' => [
-                    'talkingAvatarCharacter' => $c->avatarcharacter ?: 'lisa',
-                    'talkingAvatarStyle' => $c->avatarstyle ?: 'casual-sitting',
-                    'videoFormat' => 'mp4',
-                    'videoCodec' => 'h264', // Plays in every browser (the service default, HEVC, does not).
-                    'subtitleType' => 'none', // Moodle serves its own WebVTT captions.
-                    'backgroundColor' => $c->avatarbackground ?: '#FFFFFFFF',
-                ],
+                'avatarConfig' => $avatarconfig,
                 'properties' => ['timeToLiveInHours' => 48],
             ];
-            $this->request('PUT', $jobid, $body);
-            $state['clips'][$i] = ['job' => $jobid, 'status' => 'NotStarted', 'text' => $text, 'duration' => 0];
+            if ($this->request('PUT', $jobid, $body, true) === null) {
+                break; // Rate limited: try again on the next run.
+            }
+            $clip['job'] = $jobid;
+            $clip['status'] = 'NotStarted';
+            $sent++;
         }
+        unset($clip);
         return $state;
     }
 
@@ -107,12 +146,21 @@ class avatar {
      * @return array [updated state, bool all done]
      */
     public function poll(\stdClass $recap, \context_module $context, array $state): array {
+        $state = $this->submit_queued($recap, $state);
         $done = true;
         foreach ($state['clips'] as $i => &$clip) {
             if ($clip['status'] === 'Stored') {
                 continue;
             }
-            $job = $this->request('GET', $clip['job']);
+            if ($clip['status'] === 'Queued') {
+                $done = false;
+                continue;
+            }
+            $job = $this->request('GET', $clip['job'], null, true);
+            if ($job === null) {
+                $done = false; // Rate limited: check again on the next run.
+                continue;
+            }
             $clip['status'] = $job['status'] ?? 'Unknown';
             if ($clip['status'] === 'Failed') {
                 throw new \moodle_exception('avatarfailed', 'mod_teamsmeeting', '', null,
@@ -151,7 +199,13 @@ class avatar {
     protected function store(\context_module $context, int $recapid, int $index, string $url, array $clip): void {
         $tmp = make_request_directory() . "/clip{$index}.mp4";
         $curl = new \curl(['ignoresecurity' => true]);
-        $curl->setHeader(['Ocp-Apim-Subscription-Key: ' . get_config('mod_teamsmeeting', 'speechkey')]);
+        if (!azure_auth::use_entra()) {
+            $curl->setHeader(['Ocp-Apim-Subscription-Key: ' . get_config('mod_teamsmeeting', 'speechkey')]);
+        } else if (self::same_host($url, (string)get_config('mod_teamsmeeting', 'speechendpoint'))) {
+            // Send the Entra token only to the Speech endpoint itself. Results are normally pre-signed
+            // (SAS) storage URLs: they need no header, and Azure Storage would try to use one.
+            $curl->setHeader([self::auth_header()]);
+        }
         $fh = fopen($tmp, 'w');
         $curl->download_one($url, null, ['file' => $fh, 'timeout' => 600, 'followlocation' => true]);
         fclose($fh);
@@ -205,19 +259,50 @@ class avatar {
     }
 
     /**
+     * The header that authenticates to the Speech resource: its key, or a Microsoft Entra token.
+     *
+     * @return string
+     */
+    protected static function auth_header(): string {
+        $c = get_config('mod_teamsmeeting');
+        if (!azure_auth::use_entra()) {
+            return 'Ocp-Apim-Subscription-Key: ' . $c->speechkey;
+        }
+        // Entra tokens are only accepted on the resource's custom domain, not the regional endpoint.
+        $host = strtolower((string)parse_url((string)$c->speechendpoint, PHP_URL_HOST));
+        if (!str_ends_with($host, '.cognitiveservices.azure.com')) {
+            throw new \moodle_exception('entraneedscustomdomain', 'mod_teamsmeeting', '', s($c->speechendpoint));
+        }
+        return 'Authorization: Bearer ' . azure_auth::token(azure_auth::SPEECH);
+    }
+
+    /**
+     * Whether two URLs have the same host.
+     *
+     * @param string $a
+     * @param string $b
+     * @return bool
+     */
+    protected static function same_host(string $a, string $b): bool {
+        $host = strtolower((string)parse_url($a, PHP_URL_HOST));
+        return $host !== '' && $host === strtolower((string)parse_url($b, PHP_URL_HOST));
+    }
+
+    /**
      * Call the batch synthesis API.
      *
      * @param string $method PUT, GET or DELETE
      * @param string $jobid
      * @param array|null $body
-     * @return array
+     * @param bool $soft429 Return null on HTTP 429 (rate limited) instead of throwing.
+     * @return array|null
      */
-    protected function request(string $method, string $jobid, ?array $body = null): array {
+    protected function request(string $method, string $jobid, ?array $body = null, bool $soft429 = false): ?array {
         $c = get_config('mod_teamsmeeting');
         $url = rtrim($c->speechendpoint, '/') . '/avatar/batchsyntheses/' . rawurlencode($jobid)
             . '?api-version=' . self::API_VERSION;
         $curl = new \curl(['ignoresecurity' => true]);
-        $curl->setHeader(['Ocp-Apim-Subscription-Key: ' . $c->speechkey, 'Content-Type: application/json']);
+        $curl->setHeader([self::auth_header(), 'Content-Type: application/json']);
         switch ($method) {
             case 'PUT':
                 $raw = $curl->post($url, json_encode($body), ['CURLOPT_CUSTOMREQUEST' => 'PUT']);
@@ -229,6 +314,9 @@ class avatar {
                 $raw = $curl->get($url);
         }
         $status = (int)($curl->get_info()['http_code'] ?? 0);
+        if ($status === 429 && $soft429) {
+            return null;
+        }
         if ($status < 200 || $status >= 300) {
             throw new \moodle_exception('avatarrequestfailed', 'mod_teamsmeeting', '', null, "$method $jobid → HTTP $status: $raw");
         }

@@ -104,6 +104,13 @@ if ($ADMIN->fulltree) {
             'anthropic' => get_string('aiprovider_anthropic', $p),
             'foundry' => get_string('aiprovider_foundry', $p),
         ]));
+    $settings->add(new admin_setting_configselect("$p/azureauth",
+        get_string('azureauth', $p), get_string('azureauth_desc', $p), 'key', [
+            'key' => get_string('azureauth_key', $p),
+            'entra' => get_string('azureauth_entra', $p),
+        ]));
+    $settings->add(new admin_setting_configtext("$p/entratokendir",
+        get_string('entratokendir', $p), get_string('entratokendir_desc', $p), '/run/pa-ai-token', PARAM_RAW_TRIMMED));
     $settings->add(new admin_setting_configpasswordunmask("$p/anthropicapikey",
         get_string('anthropicapikey', $p), get_string('anthropicapikey_desc', $p), ''));
     $settings->add(new admin_setting_configtext("$p/foundrybaseurl",
@@ -127,7 +134,7 @@ if ($ADMIN->fulltree) {
     $settings->add(new admin_setting_configtext("$p/avatarcharacter",
         get_string('avatarcharacter', $p), get_string('avatarcharacter_desc', $p), 'lisa', PARAM_ALPHANUMEXT));
     $settings->add(new admin_setting_configtext("$p/avatarstyle",
-        get_string('avatarstyle', $p), '', 'casual-sitting', PARAM_ALPHANUMEXT));
+        get_string('avatarstyle', $p), get_string('avatarstyle_desc', $p), 'casual-sitting', PARAM_ALPHANUMEXT));
     $settings->add(new admin_setting_configtext("$p/avatarvoice",
         get_string('avatarvoice', $p), get_string('avatarvoice_desc', $p), 'en-US-AvaMultilingualNeural', PARAM_ALPHANUMEXT));
     $settings->add(new admin_setting_configtext("$p/avatarbackground",

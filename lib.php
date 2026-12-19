@@ -105,7 +105,11 @@ function teamsmeeting_add_instance($data, $mform = null) {
     teamsmeeting_grade_item_update($data);
 
     // Create the whole-course meeting now so the link is ready (group rooms are created on first join).
-    $cm = get_coursemodule_from_id('teamsmeeting', $data->coursemodule, 0, false, MUST_EXIST);
+    // Core links the course module to this instance only after add_instance() returns, so
+    // get_coursemodule_from_id() can't find it yet: read the raw course_modules row instead.
+    $cm = $DB->get_record('course_modules', ['id' => $data->coursemodule], '*', MUST_EXIST);
+    $cm->instance = $data->id;
+    $cm->modname = 'teamsmeeting';
     if ((int)$data->instancetype !== options::TYPE_RECORDINGS_ONLY && client::is_configured()
             && groups_get_activity_groupmode($cm) != SEPARATEGROUPS) {
         try {
